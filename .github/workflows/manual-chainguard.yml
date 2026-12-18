@@ -8,7 +8,7 @@ on:
       chainguard_tag:
         description: 'Chainguard Ingress Tag'
         required: true
-        default: 'v1.15.16'
+        default: 'v1.15.20'
       update_latest:
         description: 'Also move the "latest" tag to this build (leave off to publish only the version tag)'
         type: boolean
@@ -22,7 +22,7 @@ permissions:
 env:
   # Keep this fallback equal to the chainguard_tag input default above, so that a PR
   # run builds the same tag a dispatch would publish.
-  CHAINGUARD_TAG: ${{ github.event.inputs.chainguard_tag || 'v1.15.16' }}
+  CHAINGUARD_TAG: ${{ github.event.inputs.chainguard_tag || 'v1.15.20' }}
   # The Go toolchain that compiles the controller. The fork pins its own in its
   # GOLANG_VERSION file (1.26.2 at v1.15.16, 1.26.12 at v1.15.20), and an old patch
   # release carries the standard library CVEs fixed since, which made it the largest
@@ -34,7 +34,7 @@ env:
   # the Go version the fork pins for the tag, and also when the Alpine release that
   # the fork's Makefile compiles in has no golang image for this version (a new Go
   # release can be published only for the newer Alpine releases).
-  GO_VERSION: '1.26.11'
+  GO_VERSION: '1.26.12'
 
 jobs:
   # Fail within seconds, before the long builds below, on a tag that cannot be
