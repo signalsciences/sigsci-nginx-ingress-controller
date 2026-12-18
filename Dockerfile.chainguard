@@ -109,10 +109,10 @@ USER 101
 #
 # `nginx -t` is not enough. NGINX accepts any module built for the same version
 # with --with-compat, and if the module was built against a different layout of
-# NGINX's core structs the worker only crashes once a request reaches it
-# (AGENT-2027: the Chainguard fork's NGINX patches change that layout, so the
+# NGINX's core structs the worker only crashes once a request reaches it. That is
+# the case here: the Chainguard fork's NGINX patches change that layout, so the
 # module for stock NGINX crashes the fork's NGINX, and this module crashes an
-# NGINX without the patches). So start NGINX as the runtime user, send a request
+# NGINX without the patches. So start NGINX as the runtime user, send a request
 # through the module, and fail the build unless it is answered and no worker
 # process died.
 #

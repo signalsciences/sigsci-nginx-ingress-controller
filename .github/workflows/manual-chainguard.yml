@@ -9,10 +9,11 @@ on:
         description: 'Chainguard Ingress Tag'
         required: true
         default: 'v1.15.16'
-      module_tag:
-        description: 'Fastly Module Tag'
-        required: true
-        default: '1.4.0'
+      update_latest:
+        description: 'Also move the "latest" tag to this build (leave off to publish only the version tag)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -22,14 +23,33 @@ env:
   # Keep this fallback equal to the chainguard_tag input default above, so that a PR
   # run builds the same tag a dispatch would publish.
   CHAINGUARD_TAG: ${{ github.event.inputs.chainguard_tag || 'v1.15.16' }}
-  MODULE_TAG: ${{ github.event.inputs.module_tag || '1.4.0' }}
-  # The fork pins GOLANG_VERSION at 1.26.2, which carries 63 known stdlib CVEs
-  # and is the largest source of vulnerability reports against this image.
-  # Override the toolchain used to compile the controller; go.mod only requires
-  # go 1.26.1, so a newer patch release needs no source changes.
+  # The Go toolchain that compiles the controller. The fork pins its own in its
+  # GOLANG_VERSION file (1.26.2 at v1.15.16, 1.26.12 at v1.15.20), and an old patch
+  # release carries the standard library CVEs fixed since, which made it the largest
+  # source of vulnerability reports against this image. So the toolchain is chosen
+  # here; go.mod only requires go 1.26.1, so a newer patch release needs no source
+  # changes.
+  #
+  # Raise this together with the tag. The preflight job fails when it is older than
+  # the Go version the fork pins for the tag, and also when the Alpine release that
+  # the fork's Makefile compiles in has no golang image for this version (a new Go
+  # release can be published only for the newer Alpine releases).
   GO_VERSION: '1.26.11'
 
 jobs:
+  # Fail within seconds, before the long builds below, on a tag that cannot be
+  # built: one whose Fastly module is not published yet, or whose Go version does
+  # not fit the fork's. The script says what it checks.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Fastly Repository
+        uses: actions/checkout@v5
+
+      - name: Check that this tag can be built
+        run: scripts/chainguard-preflight.sh "${CHAINGUARD_TAG}" "${GO_VERSION}"
+
   # Build NGINX from the fork's images/nginx, once per architecture.
   #
   # The fork's NGINX_BASE file still names the NGINX image the upstream project
@@ -45,6 +65,7 @@ jobs:
   # kind. The result is cached on the content of images/nginx/rootfs, which only
   # changes when the fork changes its NGINX.
   nginx-base:
+    needs: preflight
     strategy:
       matrix:
         include:
@@ -205,19 +226,28 @@ jobs:
       - name: Build and Push image to Docker Hub
         env:
           REPO: signalsciences/sigsci-nginx-ingress-controller-chainguard
+          # Empty on a PR run, which has no inputs.
+          UPDATE_LATEST: ${{ inputs.update_latest }}
         run: |
           cd fastly-module
           
           # Always build the image (proves the code compiles on the PR)
           # Build as multi-arch (amd64 and arm64) using Docker Buildx and the local base image
           if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-            echo "Manual run detected. Pushing to Docker Hub..."
+            tags=(--tag "${REPO}:${CHAINGUARD_TAG}")
+            # "latest" is what people get when they pull without choosing a version,
+            # so it only moves when this run asks for it.
+            if [ "${UPDATE_LATEST}" == "true" ]; then
+              tags+=(--tag "${REPO}:latest")
+              echo "Manual run detected. Pushing ${REPO}:${CHAINGUARD_TAG} and ${REPO}:latest to Docker Hub..."
+            else
+              echo "Manual run detected. Pushing ${REPO}:${CHAINGUARD_TAG} to Docker Hub and leaving latest as it is..."
+            fi
             docker buildx build \
               --platform linux/amd64,linux/arm64 \
               --build-arg CHAINGUARD_TAG=${{ env.CHAINGUARD_TAG }} \
               --build-arg LOCAL_CHAINGUARD_IMAGE=localhost:5000/local-chainguard-ingress/controller:${{ env.CHAINGUARD_TAG }} \
-              --tag ${REPO}:${{ env.CHAINGUARD_TAG }} \
-              --tag ${REPO}:latest \
+              "${tags[@]}" \
               --push -f Dockerfile.chainguard .
           else
             echo "Automated PR run detected. Skipping Docker push to protect 'latest' tag."
